@@ -4,6 +4,29 @@ from pathlib import Path
 from auditor.canais import estimar_canal_wifi
 
 
+def limpar_relatorios_antigos(
+    pasta: str = "relatorios",
+    prefixo: str = "tablet_wifi_",
+    manter_ultimos: int = 10,
+) -> list[str]:
+    if manter_ultimos < 1:
+        return []
+    dir_saida = Path(pasta).expanduser()
+    if not dir_saida.exists():
+        return []
+
+    arquivos = sorted(
+        [p for p in dir_saida.glob(f"{prefixo}*") if p.is_file()],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    removidos: list[str] = []
+    for arq in arquivos[manter_ultimos * 2 :]:
+        arq.unlink(missing_ok=True)
+        removidos.append(str(arq))
+    return removidos
+
+
 def calcular_saude_ambiente(auditorias: list[dict], analise_canais: dict) -> dict:
     total = len(auditorias)
     if total == 0:

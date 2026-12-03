@@ -79,3 +79,20 @@ def avaliar_politica_rede(
         "alertas": alertas,
         "recomendacoes": recomendacoes,
     }
+
+
+def comparar_perfis_rede(
+    criptografia: str,
+    analise_segredo: dict,
+    segredo_original: str = "",
+) -> dict[str, dict]:
+    perfis = ("padrao", "domestico", "rigoroso")
+    return {
+        p: avaliar_politica_rede(
+            criptografia=criptografia,
+            analise_segredo=analise_segredo,
+            segredo_original=segredo_original,
+            perfil=p,
+        )
+        for p in perfis
+    }

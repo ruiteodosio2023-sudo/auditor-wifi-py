@@ -12,10 +12,11 @@ from auditor.exportador import (
     exportar_csv_auditoria,
     gerar_relatorio_markdown,
     gerar_resumo_executivo,
+    limpar_relatorios_antigos,
 )
 from auditor.inventario import consolidar_inventario_redes
 from auditor.laboratorio import auditar_hash_laboratorio, gerar_candidatos_pin, gerar_candidatos_senha
-from auditor.politica import avaliar_politica_rede
+from auditor.politica import avaliar_politica_rede, comparar_perfis_rede
 from auditor.rede import auditar_perfil_rede
 from auditor.relatorio import atualizar_consolidado, salvar_relatorio
 
@@ -33,10 +34,16 @@ def _auditoria_completa(rede: dict, cripto: str, segredo: str, dry_run: bool, pe
         segredo_original=segredo,
         perfil=perfil,
     )
+    comparativo_perfis = comparar_perfis_rede(
+        criptografia=base["criptografia"],
+        analise_segredo=base["analise_segredo"],
+        segredo_original=segredo,
+    )
     diagnostico = diagnosticar_sinal_rede(rede)
     return {
         **base,
         "politica_seguranca": politica,
+        "comparativo_perfis": comparativo_perfis,
         "diagnostico_sinal": diagnostico,
     }
 
@@ -68,6 +75,7 @@ def main():
     p_tab.add_argument("--perfil", choices=["padrao", "domestico", "rigoroso"], default="padrao", help="Perfil de politica")
     p_tab.add_argument("--banda", default=None, help="Filtra por banda (ex.: 2.4 ou 5)")
     p_tab.add_argument("--sinal", default=None, help="Filtra por sinal (excelente, boa, razoavel, fraca)")
+    p_tab.add_argument("--manter-ultimos", type=int, default=10, help="Quantidade de scans recentes a manter ao salvar")
     p_tab.add_argument("--executar", action="store_true", help="Executa a auditoria local")
     p_tab.add_argument("--salvar", action="store_true", help="Salva relatorios JSON/TXT/CSV/MD, resumo executivo e snapshot")
 
@@ -131,6 +139,7 @@ def main():
                 payload["exportacao_csv"] = exportar_csv_auditoria(auditorias)
                 payload["relatorio_markdown"] = gerar_relatorio_markdown(auditorias, canais, estatisticas, anomalias)
                 payload["snapshot_salvo"] = salvar_snapshot_scan(redes_lista)
+                payload["relatorios_removidos"] = limpar_relatorios_antigos(manter_ultimos=args.manter_ultimos)
             print(json.dumps(payload, indent=2, ensure_ascii=False))
 
         elif args.acao == "lab-candidatos":
