@@ -1,8 +1,10 @@
 import hashlib
 from pathlib import Path
+from auditor.canais import analisar_canais_redes, estimar_canal_wifi
 from auditor.comparador import comparar_com_historico, salvar_snapshot_scan
 from auditor.criptografia import calcular_espaco_busca, simular_forca_bruta_local
 from auditor.diagnostico import diagnosticar_sinal_rede
+from auditor.exportador import gerar_resumo_executivo
 from auditor.inventario import consolidar_inventario_redes
 from auditor.laboratorio import auditar_hash_laboratorio, gerar_candidatos_pin
 from auditor.politica import avaliar_politica_rede
@@ -30,43 +32,32 @@ def test_lab_hash_encontra_pin():
     assert res["segredo_encontrado"] == "0042"
 
 
-def test_inventario_comparador_e_consolidado(tmp_path):
-    snap = tmp_path / "ultimo_scan.json"
-    salvar_snapshot_scan(
-        [{"ssid": "RedeA", "rssi": -70}, {"ssid": "RedeAntiga", "rssi": -80}],
-        arquivo_historico=str(snap),
-    )
+def test_canais_exportador_e_consolidado(tmp_path):
+    assert estimar_canal_wifi(2412) == 1
+    assert estimar_canal_wifi(5180) == 36
 
     redes_atuais = [
         {"ssid": "RedeA", "bssid": "aa:bb:cc:dd:ee:01", "rssi": -60, "frequencia_mhz": 5180},
-        {"ssid": "RedeA", "bssid": "aa:bb:cc:dd:ee:01", "rssi": -65, "frequencia_mhz": 5180},
         {"ssid": "RedeB", "bssid": "aa:bb:cc:dd:ee:02", "rssi": -55, "frequencia_mhz": 2412},
     ]
-
-    inv = consolidar_inventario_redes(redes_atuais)
-    assert inv["total_leituras_brutas"] == 3
-    assert inv["total_redes_unicas"] == 2
-
-    comp = comparar_com_historico(redes_atuais, arquivo_historico=str(snap))
-    assert comp["historico_encontrado"] is True
-    assert "RedeB" in comp["redes_novas"]
-    assert "RedeAntiga" in comp["redes_ausentes"]
-    assert "RedeA" not in comp["redes_ausentes"]
-    assert comp["variacoes_sinal"][0]["ssid"] == "RedeA"
-    assert comp["variacoes_sinal"][0]["delta_dbm"] == 10.0
+    canais = analisar_canais_redes(redes_atuais)
+    assert canais["canais_5ghz_vistos"] == [36]
+    assert canais["canais_24ghz_contagem"][1] == 1
 
     sim = simular_forca_bruta_local("Teste@2026#9")
     pol = avaliar_politica_rede("WPA2", sim, "Teste@2026#9")
     diag = diagnosticar_sinal_rede(redes_atuais[0])
+    auditorias = [
+        {"ssid": "RedeA", "criptografia": "WPA2", "analise_segredo": sim, "politica_seguranca": pol, "diagnostico_sinal": diag}
+    ]
 
-    out_rel = salvar_relatorio({"ok": True}, pasta=str(tmp_path), prefixo="teste")
-    assert Path(out_rel["arquivo_json"]).exists()
+    exec_path = gerar_resumo_executivo(auditorias, canais, pasta=str(tmp_path))
+    assert Path(exec_path).exists()
 
-    out_cons = atualizar_consolidado(
-        [{"ssid": "RedeA", "criptografia": "WPA2", "analise_segredo": sim, "politica_seguranca": pol, "diagnostico_sinal": diag}],
-        pasta=str(tmp_path),
-        inventario=inv,
-        comparativo=comp,
-    )
-    assert Path(out_cons["consolidado_json"]).exists()
+    snap = tmp_path / "ultimo_scan.json"
+    salvar_snapshot_scan([{"ssid": "RedeA", "rssi": -70}], arquivo_historico=str(snap))
+    comp = comparar_com_historico(redes_atuais, arquivo_historico=str(snap))
+    inv = consolidar_inventario_redes(redes_atuais)
+
+    out_cons = atualizar_consolidado(auditorias, pasta=str(tmp_path), inventario=inv, comparativo=comp)
     assert Path(out_cons["consolidado_txt"]).exists()

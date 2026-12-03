@@ -1,9 +1,11 @@
 import argparse
 import json
 import sys
+from auditor.canais import analisar_canais_redes
 from auditor.coletor_wifi import obter_redes_tablet
 from auditor.comparador import comparar_com_historico, salvar_snapshot_scan
 from auditor.diagnostico import diagnosticar_sinal_rede
+from auditor.exportador import exportar_csv_auditoria, gerar_resumo_executivo
 from auditor.inventario import consolidar_inventario_redes
 from auditor.laboratorio import auditar_hash_laboratorio, gerar_candidatos_pin, gerar_candidatos_senha
 from auditor.politica import avaliar_politica_rede
@@ -11,7 +13,7 @@ from auditor.rede import auditar_perfil_rede
 from auditor.relatorio import atualizar_consolidado, salvar_relatorio
 
 
-def _auditoria_completa(rede: dict, cripto: str, segredo: str, dry_run: bool) -> dict:
+def _auditoria_completa(rede: dict, cripto: str, segredo: str, dry_run: bool, perfil: str) -> dict:
     base = auditar_perfil_rede(
         ssid=rede["ssid"],
         criptografia=cripto,
@@ -22,6 +24,7 @@ def _auditoria_completa(rede: dict, cripto: str, segredo: str, dry_run: bool) ->
         criptografia=base["criptografia"],
         analise_segredo=base["analise_segredo"],
         segredo_original=segredo,
+        perfil=perfil,
     )
     diagnostico = diagnosticar_sinal_rede(rede)
     return {
@@ -31,9 +34,23 @@ def _auditoria_completa(rede: dict, cripto: str, segredo: str, dry_run: bool) ->
     }
 
 
+def _filtrar_redes(redes: list[dict], banda_alvo: str | None, sinal_alvo: str | None) -> list[dict]:
+    if not banda_alvo and not sinal_alvo:
+        return redes
+    filtradas: list[dict] = []
+    for r in redes:
+        diag = diagnosticar_sinal_rede(r)
+        if banda_alvo and banda_alvo.lower() not in (diag.get("banda") or "").lower():
+            continue
+        if sinal_alvo and sinal_alvo.lower() != (diag.get("qualidade_sinal") or "").lower():
+            continue
+        filtradas.append(r)
+    return filtradas
+
+
 def main():
     parser = argparse.ArgumentParser(
-        description="Auditoria Wi-Fi defensiva: inventario, comparativo, politica, diagnostico e relatorios."
+        description="Auditoria Wi-Fi defensiva: inventario, canais, comparativo, politica, diagnostico e relatorios."
     )
     sub = parser.add_subparsers(dest="acao", required=True)
 
@@ -41,8 +58,11 @@ def main():
     p_tab.add_argument("--redes", nargs="*", default=[], help="SSIDs de fallback caso o scan nao retorne redes")
     p_tab.add_argument("--cripto", default="WPA2", help="WEP, WPA, WPA2 ou WPA3")
     p_tab.add_argument("--segredo", default="Teste@2026#9", help="Senha ou PIN de referencia para analise")
+    p_tab.add_argument("--perfil", choices=["padrao", "domestico", "rigoroso"], default="padrao", help="Perfil de politica")
+    p_tab.add_argument("--banda", default=None, help="Filtra por banda (ex.: 2.4 ou 5)")
+    p_tab.add_argument("--sinal", default=None, help="Filtra por sinal (excelente, boa, razoavel, fraca)")
     p_tab.add_argument("--executar", action="store_true", help="Executa a auditoria local")
-    p_tab.add_argument("--salvar", action="store_true", help="Salva relatorio individual, consolidado e snapshot")
+    p_tab.add_argument("--salvar", action="store_true", help="Salva relatorios JSON/TXT/CSV, resumo executivo e snapshot")
 
     p_cand = sub.add_parser("lab-candidatos", help="Gera candidatos de PIN ou senha para laboratorio")
     p_cand.add_argument("--tipo", choices=["pin", "senha"], default="pin", help="Tipo de candidato")
@@ -64,9 +84,10 @@ def main():
     try:
         if args.acao == "tablet":
             coleta = obter_redes_tablet(redes_manuais=args.redes)
-            redes_lista = coleta["redes"]
+            redes_lista = _filtrar_redes(coleta["redes"], args.banda, args.sinal)
             inventario = consolidar_inventario_redes(redes_lista)
             comparativo = comparar_com_historico(redes_lista)
+            canais = analisar_canais_redes(redes_lista)
 
             auditorias = [
                 _auditoria_completa(
@@ -74,6 +95,7 @@ def main():
                     cripto=args.cripto,
                     segredo=args.segredo,
                     dry_run=not args.executar,
+                    perfil=args.perfil,
                 )
                 for r in redes_lista
             ]
@@ -81,6 +103,7 @@ def main():
                 "coleta": coleta,
                 "inventario": inventario,
                 "comparativo": comparativo,
+                "canais": canais,
                 "auditorias": auditorias,
             }
             if args.salvar:
@@ -90,6 +113,8 @@ def main():
                     inventario=inventario,
                     comparativo=comparativo,
                 )
+                payload["resumo_executivo"] = gerar_resumo_executivo(auditorias, canais)
+                payload["exportacao_csv"] = exportar_csv_auditoria(auditorias)
                 payload["snapshot_salvo"] = salvar_snapshot_scan(redes_lista)
             print(json.dumps(payload, indent=2, ensure_ascii=False))
 
