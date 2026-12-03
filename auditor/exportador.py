@@ -148,3 +148,64 @@ def exportar_csv_auditoria(
             })
 
     return str(destino)
+
+
+def gerar_relatorio_markdown(
+    auditorias: list[dict],
+    analise_canais: dict,
+    estatisticas: dict,
+    anomalias: dict,
+    pasta: str = "relatorios",
+    nome_arquivo: str = "relatorio_tecnico.md",
+) -> str:
+    dir_saida = Path(pasta).expanduser()
+    dir_saida.mkdir(parents=True, exist_ok=True)
+    destino = dir_saida / nome_arquivo
+    saude = calcular_saude_ambiente(auditorias, analise_canais)
+
+    linhas = [
+        "# Relatorio Tecnico de Auditoria Wi-Fi (`auditor-wifi-py`)",
+        "",
+        f"- **Gerado em (UTC):** `{datetime.now(timezone.utc).isoformat()}`",
+        f"- **Redes avaliadas:** `{len(auditorias)}`",
+        f"- **Saude do ambiente:** `{saude['indice_saude']}/100` (`{saude['classificacao_ambiente']}`)",
+        f"- **Sinal util:** `{saude['percentual_sinal_util']}%`",
+        f"- **Total de anomalias:** `{anomalias.get('total_anomalias', 0)}`",
+        "",
+        "## Redes Avaliadas",
+        "",
+        "| SSID | Cripto | Risco | Pontuacao | Sinal | RSSI (dBm) | Banda | Canal |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+
+    for item in auditorias:
+        pol = item.get("politica_seguranca", {})
+        diag = item.get("diagnostico_sinal", {})
+        canal = estimar_canal_wifi(diag.get("frequencia_mhz"))
+        linhas.append(
+            f"| {item.get('ssid')} | {item.get('criptografia')} | {pol.get('nivel_risco')} | "
+            f"{pol.get('pontuacao_seguranca')}/100 | {diag.get('qualidade_sinal')} | "
+            f"{diag.get('rssi_dbm')} | {diag.get('banda')} | {canal if canal is not None else '-'} |"
+        )
+
+    linhas.extend(["", "## Estatisticas por Banda", ""])
+    por_banda = estatisticas.get("por_banda") or {}
+    if por_banda:
+        for banda, dados in por_banda.items():
+            linhas.append(
+                f"- **{banda}:** qtd=`{dados['quantidade']}`, media=`{dados['rssi_medio_dbm']} dBm`, "
+                f"max=`{dados['rssi_max_dbm']} dBm`, min=`{dados['rssi_min_dbm']} dBm`"
+            )
+    else:
+        linhas.append("- Sem dados de RSSI por banda.")
+
+    linhas.extend(["", "## Anomalias Identificadas", ""])
+    achados = anomalias.get("achados") or []
+    if achados:
+        for a in achados:
+            linhas.append(f"- **[{a.get('severidade')}] {a.get('ssid')}:** {a.get('detalhe')}")
+    else:
+        linhas.append("- Nenhuma anomalia relevante detectada.")
+
+    destino.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+    return str(destino)
