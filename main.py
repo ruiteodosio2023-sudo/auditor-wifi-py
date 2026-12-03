@@ -5,7 +5,7 @@ from auditor.canais import analisar_canais_redes
 from auditor.coletor_wifi import obter_redes_tablet
 from auditor.comparador import comparar_com_historico, salvar_snapshot_scan
 from auditor.diagnostico import diagnosticar_sinal_rede
-from auditor.exportador import exportar_csv_auditoria, gerar_resumo_executivo
+from auditor.exportador import calcular_saude_ambiente, exportar_csv_auditoria, gerar_resumo_executivo
 from auditor.inventario import consolidar_inventario_redes
 from auditor.laboratorio import auditar_hash_laboratorio, gerar_candidatos_pin, gerar_candidatos_senha
 from auditor.politica import avaliar_politica_rede
@@ -99,11 +99,13 @@ def main():
                 )
                 for r in redes_lista
             ]
+            saude = calcular_saude_ambiente(auditorias, canais)
             payload = {
                 "coleta": coleta,
                 "inventario": inventario,
                 "comparativo": comparativo,
                 "canais": canais,
+                "saude_ambiente": saude,
                 "auditorias": auditorias,
             }
             if args.salvar:

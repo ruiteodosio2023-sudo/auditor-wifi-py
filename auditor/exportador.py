@@ -4,6 +4,55 @@ from pathlib import Path
 from auditor.canais import estimar_canal_wifi
 
 
+def calcular_saude_ambiente(auditorias: list[dict], analise_canais: dict) -> dict:
+    total = len(auditorias)
+    if total == 0:
+        return {
+            "indice_saude": 0,
+            "classificacao_ambiente": "sem_dados",
+            "percentual_sinal_util": 0.0,
+            "total_alertas": 0,
+            "canais_sobrepostos_24ghz": 0,
+            "ssids_repetidos_qtd": 0,
+        }
+
+    sinal_util = 0
+    total_alertas = 0
+    soma_pontuacao = 0.0
+
+    for item in auditorias:
+        pol = item.get("politica_seguranca", {})
+        diag = item.get("diagnostico_sinal", {})
+        qualidade = (diag.get("qualidade_sinal") or "").lower()
+        if qualidade in {"excelente", "boa", "razoavel"}:
+            sinal_util += 1
+        total_alertas += len(pol.get("alertas") or [])
+        soma_pontuacao += float(pol.get("pontuacao_seguranca", 0))
+
+    pct_sinal = round((sinal_util / total) * 100, 1)
+    media_pol = soma_pontuacao / total
+    sobrepostos_qtd = len(analise_canais.get("sobreposicao_24ghz") or {})
+    repetidos_qtd = len(analise_canais.get("ssids_repetidos") or [])
+
+    indice = round(max(0.0, min(100.0, (media_pol * 0.6) + (pct_sinal * 0.4) - (sobrepostos_qtd * 5) - (total_alertas * 2))), 1)
+
+    if indice >= 80:
+        classificacao = "saudavel"
+    elif indice >= 55:
+        classificacao = "atencao"
+    else:
+        classificacao = "critico"
+
+    return {
+        "indice_saude": indice,
+        "classificacao_ambiente": classificacao,
+        "percentual_sinal_util": pct_sinal,
+        "total_alertas": total_alertas,
+        "canais_sobrepostos_24ghz": sobrepostos_qtd,
+        "ssids_repetidos_qtd": repetidos_qtd,
+    }
+
+
 def gerar_resumo_executivo(
     auditorias: list[dict],
     analise_canais: dict,
@@ -13,11 +62,13 @@ def gerar_resumo_executivo(
     dir_saida = Path(pasta).expanduser()
     dir_saida.mkdir(parents=True, exist_ok=True)
     destino = dir_saida / nome_arquivo
+    saude = calcular_saude_ambiente(auditorias, analise_canais)
 
     linhas = [
         "RESUMO EXECUTIVO DE AUDITORIA WI-FI - AUDITOR-WIFI-PY",
         f"Data/Hora (UTC): {datetime.now(timezone.utc).isoformat()}",
         f"Redes avaliadas: {len(auditorias)}",
+        f"Saude do ambiente: {saude['indice_saude']}/100 ({saude['classificacao_ambiente']}) | Sinal util: {saude['percentual_sinal_util']}%",
         f"Canais 5 GHz vistos: {analise_canais.get('canais_5ghz_vistos') or []}",
         f"Contagem 2.4 GHz por canal: {analise_canais.get('canais_24ghz_contagem') or {}}",
         "-" * 52,
@@ -32,6 +83,15 @@ def gerar_resumo_executivo(
             f"Sinal: {diag.get('qualidade_sinal')} ({diag.get('rssi_dbm')} dBm) | "
             f"Banda: {diag.get('banda')}"
         )
+
+    repetidos = analise_canais.get("ssids_repetidos") or []
+    if repetidos:
+        linhas.append("-" * 52)
+        linhas.append("SSIDS REPETIDOS / MULTIPLAS OCORRENCIAS:")
+        for rep in repetidos:
+            linhas.append(
+                f"- {rep['ssid']}: {rep['ocorrencias']}x | canais={rep['canais']} | delta_sinal={rep['delta_sinal_dbm']} dB"
+            )
 
     recs = analise_canais.get("recomendacoes") or []
     if recs:
